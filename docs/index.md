@@ -12,6 +12,9 @@ pip install yamlfix
 
 # Usage
 
+If YAML parsing fails, the CLI reports the input filename and the location
+reported by the parser.
+
 Imagine we've got the following source code:
 
 ```yaml

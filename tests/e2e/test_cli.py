@@ -34,6 +34,24 @@ def test_version(runner: CliRunner) -> None:
     )
 
 
+def test_invalid_yaml_names_file_and_location(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report the filename and parser location for malformed input."""
+    monkeypatch.chdir(tmp_path)
+    source = "steps:\n  - uses: checkout\n  with: options\n"
+    path = tmp_path / "workflow.yaml"
+    path.write_text(source)
+
+    result = runner.invoke(cli, [str(path)])
+
+    assert result.exit_code != 0
+    assert str(path) in result.stderr
+    assert "line 3, column 3" in result.stderr
+    assert "expected <block end>" in result.stderr
+    assert path.read_text() == source
+
+
 def test_corrects_one_file(runner: CliRunner, tmp_path: Path) -> None:
     """Correct the source code of a file."""
     test_file = tmp_path / "source.yaml"

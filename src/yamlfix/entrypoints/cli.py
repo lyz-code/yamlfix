@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import click
+from ruyaml.error import MarkedYAMLError
 
 from yamlfix import services, version
 from yamlfix.config import configure_yamlfix
@@ -138,13 +139,15 @@ def cli(  # pylint: disable=too-many-arguments
         config, config_file, _parse_env_vars_as_yamlfix_config(env_prefix.lower())
     )
 
-    fixed_code, changed = services.fix_files(files_to_fix, check, config)
+    try:
+        fixed_code, changed = services.fix_files(files_to_fix, check, config)
+    except MarkedYAMLError as exc:
+        raise click.ClickException(str(exc)) from exc
+    finally:
+        _clear_glob_cache()
 
     if fixed_code is not None:
         print(fixed_code, end="")
-
-    # Clear cache to prevent memory leaks in long-running processes
-    _clear_glob_cache()
 
     if changed and check:
         sys.exit(1)

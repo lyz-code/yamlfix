@@ -9,6 +9,7 @@ import warnings
 from typing import List, Optional, Tuple, Union, overload
 
 from _io import TextIOWrapper
+from ruyaml.error import MarkedYAMLError
 
 from yamlfix.adapters import SourceCodeFixer, Yaml
 from yamlfix.model import YamlfixConfig
@@ -79,7 +80,13 @@ def fix_files(  # pylint: disable=too-many-branches
             file_name = file_.name
 
         log.debug("Fixing file %s...", file_name)
-        fixed_source = fix_code(source, config)
+        try:
+            fixed_source = fix_code(source, config)
+        except MarkedYAMLError as exc:
+            for mark in (exc.context_mark, exc.problem_mark):
+                if mark is not None:
+                    mark.name = file_name
+            raise
 
         if fixed_source != source:
             changed = True
