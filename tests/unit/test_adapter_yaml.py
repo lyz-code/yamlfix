@@ -458,6 +458,22 @@ class TestYamlAdapter:
 
         assert result == fixed_source
 
+    @pytest.mark.parametrize(
+        "style",
+        [YamlNodeStyle.FLOW_STYLE, YamlNodeStyle.KEEP_STYLE],
+    )
+    def test_flow_sequence_quotes_colon_prefixed_values(
+        self, style: YamlNodeStyle
+    ) -> None:
+        """Keep flow lists compatible with readers that reject a leading colon."""
+        source = 'nameservers: ["::1", "2001:db8::1"]\n'
+        config = YamlfixConfig(sequence_style=style)
+
+        fixed = fix_code(source, config=config)
+
+        assert fixed == "---\nnameservers: ['::1', 2001:db8::1]\n"
+        assert fix_code(fixed, config=config) == fixed
+
     def test_sequence_flow_style_config(self) -> None:
         """Make inline list style 'flow-style' configurable."""
         source = dedent(
