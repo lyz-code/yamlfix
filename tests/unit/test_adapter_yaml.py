@@ -1018,3 +1018,22 @@ class TestYamlAdapter:
         result = fix_code(source, config)
 
         assert result == fixed_source
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("key: value # see issue #42\n", "key: value  # see issue #42\n"),
+        ("key: value #see issue #42\n", "key: value  # see issue #42\n"),
+        ("# See #42\nkey: value\n", "# See #42\nkey: value\n"),
+        ("key: abc#def # see #42\n", "key: abc#def  # see #42\n"),
+    ],
+)
+def test_spacing_preserves_hashes_in_comment_body(source: str, expected: str) -> None:
+    """Format only the first comment indicator."""
+    config = YamlfixConfig(explicit_start=False)
+
+    result = fix_code(source, config)
+
+    assert result == expected
+    assert fix_code(result, config) == result
