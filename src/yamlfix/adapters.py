@@ -6,14 +6,48 @@ from functools import partial
 from io import StringIO
 from typing import Any, Callable, List, Match, Optional, Tuple
 
+from ruyaml.emitter import Emitter
+from ruyaml.error import YAMLError
 from ruyaml.main import YAML
 from ruyaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from ruyaml.representer import RoundTripRepresenter
-from ruyaml.tokens import CommentToken
+from ruyaml.tokens import CommentToken, ScalarToken
 
 from yamlfix.model import YamlfixConfig, YamlNodeStyle
 
 log = logging.getLogger(__name__)
+
+
+class YamlfixEmitter(Emitter):
+    """Use the actual mapping indentation in block scalar headers."""
+
+    def process_scalar(self) -> None:
+        """Limit indentation for block scalars that need an explicit hint."""
+        if (
+            self.mapping_context
+            and self.best_map_indent > 9
+            and self.indent is not None
+            and self.event.value[:1] in (" ", "\n", "\x85", "\u2028", "\u2029")
+            and (self.style or self.choose_scalar_style()) in ("|", ">")
+        ):
+            # YAML allows only a single digit in the indentation hint. Keep
+            # the header and body in sync without changing sibling indents.
+            configured_indent = self.indent
+            self.indent -= self.best_map_indent - 9
+            try:
+                super().process_scalar()
+            finally:
+                self.indent = configured_indent
+        else:
+            super().process_scalar()
+
+    def determine_block_hints(self, text: str) -> Tuple[str, int, str]:
+        """Return the explicit indentation and chomping hints for a scalar."""
+        hints, indent, indicator = super().determine_block_hints(text)
+        if hints[:1].isdigit() and self.mapping_context:
+            indent = min(self.best_map_indent, 9)
+            hints = str(indent) + indicator
+        return hints, indent, indicator
 
 
 class Yaml:
@@ -26,6 +60,7 @@ class Yaml:
             config: Small set of user provided configuration options for yamlfix.
         """
         self.yaml = YAML()
+        self.yaml.Emitter = YamlfixEmitter
         self.config = config or YamlfixConfig()
 
         # we have to call setattr with the string value, because the internal ruyaml
@@ -345,9 +380,24 @@ class SourceCodeFixer:
         """
         log.debug("Running source code fixers...")
 
+        # The text preprocessors split and rejoin lines. Restore the file's
+        # final line breaks before parsing so a trailing block scalar keeps
+        # its chomping.
+        trailing_breaks = source_code[len(source_code.rstrip("\n\r")) :]
+        has_block_scalar_header = re.search(
+            r"[|>][1-9+-]{0,2}[ \t]*(?:#[^\r\n]*)?(?:\r\n|[\r\n])", source_code
+        )
+        final_newlines = (
+            len(re.findall(r"\r\n|[\n\r]", trailing_breaks))
+            if has_block_scalar_header
+            else 0
+        )
+        source_code = self._fix_truthy_strings(source_code)
+        source_code = self._fix_jinja_variables(source_code)
+        if final_newlines:
+            source_code = source_code.rstrip("\n") + "\n" * final_newlines
+
         fixers = [
-            self._fix_truthy_strings,
-            self._fix_jinja_variables,
             self._ruamel_yaml_fixer,
             self._restore_truthy_strings,
             self._restore_jinja_variables,
@@ -623,6 +673,7 @@ class SourceCodeFixer:
             n_whitelines=n_whitelines_from_content,
         )
 
+        source_code, protected_blanks = self._protect_scalar_leading_blanks(source_code)
         source_code = re.sub(
             pattern=re_whitelines_with_no_comments,
             repl=adjust_whitelines,
@@ -635,7 +686,64 @@ class SourceCodeFixer:
             string=source_code,
         )
 
+        for sentinel, blank in protected_blanks:
+            source_code = source_code.replace(sentinel, blank, 1)
+
         return source_code
+
+    @staticmethod
+    def _protect_scalar_leading_blanks(
+        source_code: str,
+    ) -> Tuple[str, List[Tuple[str, str]]]:
+        """Hide significant blanks in scalars starting with a blank line."""
+        if not re.search(r"[|>][1-9+-]{0,2}[ \t]*(?:#[^\n]*)?\n[ \t]*\n", source_code):
+            return source_code, []
+
+        # Token positions distinguish real block scalar headers from text that
+        # resembles one, e.g. a quoted string or comment.
+        try:
+            tokens = [
+                token
+                for token in YAML().scan(source_code)
+                if isinstance(token, ScalarToken) and token.style in ("|", ">")
+            ]
+        except YAMLError:
+            return source_code, []
+
+        lines = source_code.split("\n")
+        marker = "__yamlfix_scalar_blank"
+        while marker in source_code:
+            marker += "_"
+        protected_blanks: List[Tuple[str, str]] = []
+        for token in tokens:
+            first = token.start_mark.line + 1
+            stop = min(token.end_mark.line + bool(token.end_mark.column), len(lines))
+            content = first
+            while content < stop and not lines[content].strip(" \t"):
+                content += 1
+            if content == first:
+                continue
+            header_line = lines[token.start_mark.line]
+            header = header_line[token.start_mark.column :]
+            keep_blanks = "+" in header.partition("#")[0]
+            if content == stop and not keep_blanks:
+                continue
+            if not keep_blanks:
+                # Scanner end marks include blank separator lines even when
+                # clip/strip chomping leaves them outside the scalar value.
+                while stop > content + 1 and not lines[stop - 1].strip(" \t"):
+                    stop -= 1
+            if content == stop:
+                indent = len(header_line) - len(header_line.lstrip(" ")) + 2
+            else:
+                indent = len(lines[content]) - len(lines[content].lstrip(" "))
+            for index in range(first, stop):
+                if lines[index].strip(" \t"):
+                    continue
+                sentinel = " " * indent + f"{marker}{index}__"
+                protected_blanks.append((sentinel, lines[index]))
+                lines[index] = sentinel
+        return "\n".join(lines), protected_blanks
 
     @staticmethod
     def _replace_whitelines(match: Match[str], n_whitelines: int) -> str:
