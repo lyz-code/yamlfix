@@ -140,6 +140,7 @@ class YamlfixRepresenter(RoundTripRepresenter):
                     value_node: Node = mapping_value[1]
                     for patch_function in self.patch_functions:
                         patch_function(key_node, value_node)
+                    self._quote_colon_prefixed_flow_items(value_node)
 
         return mapping_node
 
@@ -255,6 +256,20 @@ class YamlfixRepresenter(RoundTripRepresenter):
                     sequence_node.flow_style = False
 
         self.patch_functions.append(patch_sequence_style)
+
+    def _quote_colon_prefixed_flow_items(self, node: Node) -> None:
+        """Quote leading colons for compatibility with other YAML parsers."""
+        if not isinstance(node, SequenceNode) or not node.flow_style:
+            return
+
+        for item in node.value:
+            if (
+                isinstance(item, ScalarNode)
+                and item.tag == "tag:yaml.org,2002:str"
+                and item.style is None
+                and item.value.startswith(":")
+            ):
+                item.style = self.config.quote_representation or "'"
 
     @staticmethod
     def _seq_contains_non_scalar_nodes(seq_node: Node) -> bool:
