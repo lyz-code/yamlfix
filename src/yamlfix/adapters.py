@@ -6,6 +6,8 @@ from functools import partial
 from io import StringIO
 from typing import Any, Callable, List, Match, Optional, Tuple
 
+from ruyaml.emitter import Emitter
+from ruyaml.events import ScalarEvent
 from ruyaml.main import YAML
 from ruyaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from ruyaml.representer import RoundTripRepresenter
@@ -26,6 +28,7 @@ class Yaml:
             config: Small set of user provided configuration options for yamlfix.
         """
         self.yaml = YAML()
+        self.yaml.Emitter = YamlfixEmitter
         self.config = config or YamlfixConfig()
 
         # we have to call setattr with the string value, because the internal ruyaml
@@ -61,6 +64,37 @@ class Yaml:
         self.yaml.explicit_start = config.explicit_start  # type: ignore
         self.yaml.width = config.line_length  # type: ignore
         self.yaml.preserve_quotes = config.preserve_quotes  # type: ignore
+
+
+class YamlfixEmitter(Emitter):
+    """Keep escaped line feeds in eligible implicit string keys."""
+
+    def check_simple_key(self) -> bool:
+        """Allow short double-quoted string keys that fit on one output line."""
+        if super().check_simple_key():
+            return True
+
+        event = self.event
+        if (
+            not isinstance(event, ScalarEvent)
+            or event.tag != "tag:yaml.org,2002:str"
+            or event.anchor is not None
+            or event.style not in (None, "", '"')
+            or "\n" not in event.value
+        ):
+            return False
+
+        # Account for the quotes and escaping; non-ASCII characters use at
+        # most a ten-character YAML Unicode escape.
+        width = 2 + len(self.prepared_tag or "")
+        for char in event.value:
+            if char in self.ESCAPE_REPLACEMENTS:
+                width += 2
+            elif " " <= char <= "~":
+                width += 1
+            else:
+                width += 10
+        return width < self.MAX_SIMPLE_KEY_LENGTH
 
 
 class YamlfixRepresenter(RoundTripRepresenter):

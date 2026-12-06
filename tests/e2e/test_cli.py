@@ -13,6 +13,7 @@ import py  # type: ignore
 import pytest
 from _pytest.logging import LogCaptureFixture
 from click.testing import CliRunner
+from ruyaml.main import YAML
 
 from yamlfix.entrypoints.cli import _clear_glob_cache, cli
 from yamlfix.version import __version__
@@ -49,6 +50,61 @@ def test_corrects_one_file(runner: CliRunner, tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert test_file.read_text() == fixed_source
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            'dict:\n  "double\\nquote": ok\n',
+            '---\ndict:\n  "double\\nquote": ok\n',
+        ),
+        (
+            'root: {"first\\nsecond": 2, plain: true}\n',
+            '---\nroot: {"first\\nsecond": 2, plain: true}\n',
+        ),
+        (
+            "? |-\n  first\n  second\n: ok\n",
+            "---\n? |-\n  first\n  second\n: ok\n",
+        ),
+    ],
+)
+def test_formats_mapping_keys_containing_line_feeds(
+    runner: CliRunner, tmp_path: Path, source: str, expected: str
+) -> None:
+    """Use implicit keys if a line feed is escaped on a single output line."""
+    test_file = tmp_path / "source.yaml"
+    test_file.write_text(source, encoding="utf-8")
+
+    result = runner.invoke(cli, [str(test_file)])
+    assert result.exit_code == 0
+    formatted = test_file.read_text(encoding="utf-8")
+    assert formatted == expected
+
+    yaml = YAML(typ="safe")
+    assert yaml.load(formatted) == yaml.load(source)
+    assert runner.invoke(cli, [str(test_file)]).exit_code == 0
+    assert test_file.read_text(encoding="utf-8") == formatted
+
+
+def test_keeps_explicit_keys_when_escaped_key_is_too_long(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    """Keep explicit notation when the rendered key exceeds the cutoff."""
+    source = '? "' + "a" * 125 + '\\nend"\n: ok\n'
+    test_file = tmp_path / "source.yaml"
+    test_file.write_text(source, encoding="utf-8")
+
+    result = runner.invoke(cli, [str(test_file)])
+    assert result.exit_code == 0
+    formatted = test_file.read_text(encoding="utf-8")
+    assert formatted.startswith('---\n? "')
+    assert formatted.endswith("\n: ok\n")
+
+    yaml = YAML(typ="safe")
+    assert yaml.load(formatted) == yaml.load(source)
+    assert runner.invoke(cli, [str(test_file)]).exit_code == 0
+    assert test_file.read_text(encoding="utf-8") == formatted
 
 
 @pytest.mark.secondary()
