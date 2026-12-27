@@ -286,6 +286,41 @@ class TestYamlAdapter:
         assert result == fixed_source
 
     @pytest.mark.parametrize("quote_representation", quote_representations)
+    def test_quote_representation_for_required_quotes(
+        self, quote_representation: str
+    ) -> None:
+        """Use the configured quote for scalars that require it."""
+        source = 'port: "80"\nlabel: ready\nports: ["81", 82]\n'
+        quote = quote_representation
+        expected = (
+            f"---\nport: {quote}80{quote}\nlabel: ready\n"
+            f"ports: [{quote}81{quote}, 82]\n"
+        )
+        config = YamlfixConfig(quote_representation=quote)
+
+        result = fix_code(source, config)
+
+        assert result == expected
+        assert fix_code(result, config) == expected
+
+    def test_quote_representation_leaves_mapping_keys_alone(self) -> None:
+        """Only change the quote style of values that require quotes."""
+        source = "project:\n  '80': '1.0'\n"
+        config = YamlfixConfig(quote_representation='"')
+
+        expected = "---\nproject:\n  '80': \"1.0\"\n"
+        assert fix_code(source, config) == expected
+
+    def test_quote_representation_preserves_explicit_quotes(self) -> None:
+        """Keep the input quotes when preserve_quotes is enabled."""
+        source = "---\nport: '80'\nlabel: ready\n"
+        config = YamlfixConfig(quote_representation='"', preserve_quotes=True)
+
+        result = fix_code(source, config)
+
+        assert result == source
+
+    @pytest.mark.parametrize("quote_representation", quote_representations)
     def test_quote_values_config(self, quote_representation: str) -> None:
         """Quote only scalar values with configurable quote representation."""
         source = dedent(

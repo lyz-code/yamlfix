@@ -6,6 +6,7 @@ from functools import partial
 from io import StringIO
 from typing import Any, Callable, List, Match, Optional, Tuple
 
+from ruyaml.emitter import Emitter
 from ruyaml.main import YAML
 from ruyaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from ruyaml.representer import RoundTripRepresenter
@@ -14,6 +15,22 @@ from ruyaml.tokens import CommentToken
 from yamlfix.model import YamlfixConfig, YamlNodeStyle
 
 log = logging.getLogger(__name__)
+
+
+class DoubleQuoteEmitter(Emitter):
+    """Prefer double quotes when ruyaml must quote a string value."""
+
+    def choose_scalar_style(self) -> str:
+        """Keep explicit styles and plain scalars selected by ruyaml."""
+        style: str = super().choose_scalar_style()
+        if (
+            style == "'"
+            and self.event.style is None
+            and self.event.tag == "tag:yaml.org,2002:str"
+            and not self.simple_key_context
+        ):
+            return '"'
+        return style
 
 
 class Yaml:
@@ -61,6 +78,8 @@ class Yaml:
         self.yaml.explicit_start = config.explicit_start  # type: ignore
         self.yaml.width = config.line_length  # type: ignore
         self.yaml.preserve_quotes = config.preserve_quotes  # type: ignore
+        if config.quote_representation == '"':
+            self.yaml.Emitter = DoubleQuoteEmitter
 
 
 class YamlfixRepresenter(RoundTripRepresenter):

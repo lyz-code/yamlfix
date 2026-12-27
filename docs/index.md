@@ -480,7 +480,14 @@ Environment variable override:
 export YAMLFIX_quote_representation="'"
 ```
 
-Configure which quotation string is used for quoting values. For example:
+Choose the quote character for string values. Even with
+`quote_basic_values = false`, some strings need quotes to keep their type.
+For example, with `quote_representation = '"'`, a string port stays
+`port: "80"`, while a number stays `port: 80`. Set `preserve_quotes = true`
+to keep the original quote style.
+
+With `quote_basic_values = true`, ordinary strings also use the selected
+quote character.
 
 ```yaml
 # Option set to: '
